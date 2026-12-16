@@ -17,8 +17,7 @@
     "productName": "AI Usage Dashboard",
     "copyright": "Copyright © 2026 FabonacciiSS",
     "directories": {
-      "output": "dist",
-      "buildResources": "build"
+      "output": "dist"
     },
     "files": [
       "src/**/*",
@@ -45,7 +44,6 @@
           ]
         }
       ],
-      "icon": "build/icon.ico",
       "artifactName": "AIUsageDashboard.exe"
     },
     "portable": {
