@@ -373,6 +373,103 @@ button.small {
   color: var(--line-strong);
 }
 
+.keys-panel {
+  margin-bottom: 14px;
+}
+
+.key-form {
+  display: flex;
+  gap: 10px;
+}
+
+.key-form input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--raised);
+  color: var(--text);
+  padding: 9px 12px;
+  font: inherit;
+  outline: none;
+}
+
+.key-form input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.key-form input::placeholder {
+  color: var(--muted);
+  opacity: 0.7;
+}
+
+.key-message {
+  min-height: 16px;
+  margin: 8px 0 0;
+}
+
+.custom-keys-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.custom-key-card {
+  display: grid;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--raised);
+}
+
+.ck-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ck-title {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ck-provider {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.ck-key {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.ck-value {
+  font-family: var(--mono);
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+}
+
+.ck-note {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.ck-foot {
+  min-height: 16px;
+}
+
 .status-panel {
   margin-bottom: 0;
 }
@@ -460,5 +557,8 @@ button.small {
   .topbar {
     flex-direction: column;
     align-items: flex-start;
+  }
+  .key-form {
+    flex-direction: column;
   }
 }

@@ -82,6 +82,28 @@
         </article>
       </section>
 
+      <section class="panel keys-panel" aria-label="Other API keys">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">Extendable</p>
+            <h2>Other API keys</h2>
+          </div>
+        </div>
+        <form id="apiKeyForm" class="key-form" autocomplete="off">
+          <input
+            id="apiKeyInput"
+            type="password"
+            placeholder="Paste an API key — DeepSeek, Moonshot, OpenRouter, Gemini, OpenAI, Anthropic…"
+            spellcheck="false"
+            aria-label="API key"
+          />
+          <button id="apiKeySubmit" type="submit">Add key</button>
+        </form>
+        <p id="apiKeyMessage" class="row-meta key-message"></p>
+        <div id="customKeysGrid" class="custom-keys-grid"></div>
+        <div id="customKeysEmpty" class="empty-state compact">No other keys yet. Paste a key above and the provider is detected automatically. Keys are encrypted on this PC.</div>
+      </section>
+
       <section class="panel status-panel">
         <div class="panel-heading">
           <div>

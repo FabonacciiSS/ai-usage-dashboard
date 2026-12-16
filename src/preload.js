@@ -8,6 +8,9 @@ contextBridge.exposeInMainWorld("usageBridge", {
   getZenBalance: () => ipcRenderer.invoke("zen:getBalance"),
   getOpenCodeGoUsage: (payload) => ipcRenderer.invoke("opencode-go:getUsage", payload),
   reconnectOpenCodeGo: (payload) => ipcRenderer.invoke("opencode-go:reconnect", payload),
+  syncCustomKeys: () => ipcRenderer.invoke("custom-keys:sync"),
+  addCustomKey: (key) => ipcRenderer.invoke("custom-keys:add", { key }),
+  removeCustomKey: (id) => ipcRenderer.invoke("custom-keys:remove", { id }),
   getTheme: () => ipcRenderer.invoke("theme:get"),
   setTheme: (mode) => ipcRenderer.invoke("theme:set", mode),
   onThemeChanged: (callback) => ipcRenderer.on("theme:changed", (_event, dark) => callback(dark))

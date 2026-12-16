@@ -17,6 +17,7 @@
 - **DeepSeek API** — 实时账户余额。
 - **OpenCode Zen** — 按量付费的充值余额（与下面同一账号）。
 - **OpenCode Go** — 多个账号（如 Github、Gmail）各自的 5 小时 / 每周 / 每月用量、Token 与额度。
+- **其他 API Key（界面粘贴添加）** — DeepSeek、Moonshot/Kimi、OpenRouter 显示余额；Google Gemini、OpenAI、Anthropic 显示 Key 有效性与可用模型数。
 
 所有数据由本机应用直接调用官方接口获取，刷新一次或在后台定时同步。
 
@@ -76,11 +77,28 @@ OPENCODE_GO_API_KEY_2=oc_sk_...
 
 > 说明：新版 OpenCode Console 把导航改为 Activity / Go / Models / Providers / Controls / Settings，并新增了 Service accounts（机器身份，用于 CI/自动化）、Go Teams 与 Extra Usage（额度用尽后使用余额）。Go 用量接口已支持 API key 直接调用，因此仪表盘不再需要为 Go 维护登录态。
 
+## 添加其他 API Key
+
+仪表盘里的 **Other API keys** 区域支持直接粘贴你自己的 API Key，自动识别服务商并显示对应数据：
+
+| 服务商 | Key 特征 | 显示内容 |
+| --- | --- | --- |
+| DeepSeek | `sk-…`（探测识别） | 账户余额（¥） |
+| Moonshot / Kimi | `sk-…`（探测识别） | 账户余额（¥） |
+| OpenRouter | `sk-or-v1-…` | 剩余 credits（$） |
+| Google Gemini API | `AIza…` 或 `AQ.…` | Key 有效 + 可用模型数（官方未公开用量接口） |
+| OpenAI | `sk-…` / `sk-proj-…` | Key 有效 + 模型数（用量需 Admin key） |
+| Anthropic | `sk-ant-…` | Key 有效 + 模型数（官方未公开用量接口） |
+
+用法：在 **Other API keys** 输入框粘贴 Key，点 **Add key**。应用会按 Key 格式和探测接口识别服务商，成功后自动加入 **Sync all** 的同步列表。Key 使用 Windows 凭据加密（DPAPI）保存在本机 `%APPDATA%\codex-usage-desktop-dashboard\api-keys.json`，不写入仓库或日志；点卡片上的 **Remove** 可删除。
+
+> Gemini 说明：Gemini API 的官方接口不返回剩余额度或累计用量（只有单次调用响应里的 token 数）。所以 Gemini 卡片只显示 Key 有效性与可用模型数，不伪造用量数字；真实配额请在 Google AI Studio 或 Cloud Monitoring 查看。
+
 ## 数据隐私
 
 本项目只在你自己的电脑上运行，不会收集或上传任何数据：
 
-- 所有 API Key 从本机环境变量或本目录下的 `.env` 文件读取（`.env` 已被 gitignore，不会进仓库）。
+- 所有 API Key 从本机环境变量或本目录下的 `.env` 文件读取（`.env` 已被 gitignore，不会进仓库）；在界面粘贴的其他 API Key 用 Windows 凭据加密保存在本机 `api-keys.json`。
 - 用量数据直接请求官方接口，不经过第三方中转。
 - OpenCode Go 登录会话用 Windows 凭据加密后仅保存在本机；明文 Cookie 导入后立即删除。
 - 打开源码即可核对：凭据只出现在主进程，不会写入页面存储或任何日志。

@@ -2,6 +2,7 @@ const { app, BrowserWindow, ipcMain, nativeTheme, safeStorage, session } = requi
 const path = require("path");
 const os = require("os");
 const fs = require("fs");
+const crypto = require("crypto");
 const { execFile } = require("child_process");
 
 // Keep Electron's OS encryption key stable even when a diagnostic entry point is used.
@@ -199,6 +200,255 @@ async function getOpenCodeZenBalance() {
     balanceUsd,
     mode: data.mode || data.billingMode || null
   };
+}
+
+// ---------------------------------------------------------------------------
+// User-added API keys
+// Paste a key, detect the provider from its format / probe endpoints, and show
+// whatever usage or balance the provider exposes. Stored DPAPI-encrypted.
+// ---------------------------------------------------------------------------
+
+async function probeJson(url, options = {}, timeoutMs = 15000) {
+  try {
+    const response = await fetch(url, { ...options, signal: AbortSignal.timeout(timeoutMs) });
+    const body = await response.json().catch(() => null);
+    return { status: response.status, ok: response.ok, body };
+  } catch (error) {
+    return { status: 0, ok: false, body: null, error: error.message };
+  }
+}
+
+const CUSTOM_KEY_PROVIDERS = {
+  deepseek: {
+    name: "DeepSeek",
+    async fetchUsage(key) {
+      const r = await probeJson("https://api.deepseek.com/user/balance", {
+        headers: { Authorization: `Bearer ${key}`, Accept: "application/json" }
+      });
+      if (!r.ok || !Array.isArray(r.body?.balance_infos)) return null;
+      const info = r.body.balance_infos[0] || {};
+      return {
+        kind: "balance",
+        balance: Number(info.total_balance) || 0,
+        currency: info.currency === "USD" ? "USD" : "CNY",
+        note: r.body.is_available === false ? "Insufficient balance" : "Available balance"
+      };
+    }
+  },
+  moonshot: {
+    name: "Moonshot (Kimi)",
+    async fetchUsage(key) {
+      const r = await probeJson("https://api.moonshot.cn/v1/users/me/balance", {
+        headers: { Authorization: `Bearer ${key}`, Accept: "application/json" }
+      });
+      if (!r.ok || typeof r.body?.data?.available_balance !== "number") return null;
+      return {
+        kind: "balance",
+        balance: r.body.data.available_balance,
+        currency: "CNY",
+        note: "Available balance"
+      };
+    }
+  },
+  openrouter: {
+    name: "OpenRouter",
+    async fetchUsage(key) {
+      const headers = { Authorization: `Bearer ${key}`, Accept: "application/json" };
+      const [keyRes, creditsRes] = await Promise.all([
+        probeJson("https://openrouter.ai/api/v1/key", { headers }),
+        probeJson("https://openrouter.ai/api/v1/credits", { headers })
+      ]);
+      if (!keyRes.ok || !keyRes.body?.data) return null;
+      const credits = creditsRes.body?.data;
+      if (credits && typeof credits.total_credits === "number") {
+        const total = Number(credits.total_credits) || 0;
+        const used = Number(credits.total_usage) || 0;
+        return {
+          kind: "balance",
+          balance: total - used,
+          currency: "USD",
+          note: `Credits $${total.toFixed(2)} · used $${used.toFixed(2)}`
+        };
+      }
+      const data = keyRes.body.data;
+      const usage = Number(data.usage) || 0;
+      return {
+        kind: "balance",
+        balance: data.limit_remaining != null ? Number(data.limit_remaining) : 0,
+        currency: "USD",
+        note: data.limit_remaining != null ? `Limit left · used $${usage.toFixed(2)}` : `Used $${usage.toFixed(2)} · no credit limit set`
+      };
+    }
+  },
+  gemini: {
+    name: "Google Gemini API",
+    async fetchUsage(key) {
+      const r = await probeJson("https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000", {
+        headers: { "x-goog-api-key": key, Accept: "application/json" }
+      });
+      if (!r.ok || !Array.isArray(r.body?.models)) return null;
+      const chatModels = r.body.models.filter((model) =>
+        (model.supportedGenerationMethods || []).includes("generateContent")
+      );
+      return {
+        kind: "catalog",
+        modelCount: chatModels.length,
+        note: "Key valid · Google does not expose usage"
+      };
+    }
+  },
+  openai: {
+    name: "OpenAI",
+    async fetchUsage(key) {
+      const r = await probeJson("https://api.openai.com/v1/models", {
+        headers: { Authorization: `Bearer ${key}`, Accept: "application/json" }
+      });
+      if (!r.ok || !Array.isArray(r.body?.data)) return null;
+      return {
+        kind: "catalog",
+        modelCount: r.body.data.length,
+        note: "Key valid · usage requires an OpenAI Admin key"
+      };
+    }
+  },
+  anthropic: {
+    name: "Anthropic",
+    async fetchUsage(key) {
+      const r = await probeJson("https://api.anthropic.com/v1/models", {
+        headers: { "x-api-key": key, "anthropic-version": "2023-06-01", Accept: "application/json" }
+      });
+      if (!r.ok || !Array.isArray(r.body?.data)) return null;
+      return {
+        kind: "catalog",
+        modelCount: r.body.data.length,
+        note: "Key valid · Anthropic does not expose usage"
+      };
+    }
+  }
+};
+
+function customProviderCandidates(key) {
+  if (/^sk-or-v1-/.test(key)) return ["openrouter"];
+  if (/^(AIza|AQ\.)/.test(key)) return ["gemini"];
+  if (/^sk-ant-/.test(key)) return ["anthropic"];
+  if (/^sk-/.test(key)) return ["deepseek", "moonshot", "openai"];
+  return [];
+}
+
+async function detectCustomKey(key) {
+  const candidates = customProviderCandidates(key);
+  if (!candidates.length) {
+    return {
+      ok: false,
+      error: "Unsupported key format. Supported: DeepSeek, Moonshot/Kimi, OpenRouter, Google Gemini, OpenAI, Anthropic."
+    };
+  }
+  for (const providerId of candidates) {
+    const provider = CUSTOM_KEY_PROVIDERS[providerId];
+    const usage = await provider.fetchUsage(key);
+    if (usage) return { ok: true, providerId, providerName: provider.name, ...usage };
+  }
+  const names = candidates.map((id) => CUSTOM_KEY_PROVIDERS[id].name).join(" / ");
+  return { ok: false, error: `Key was not accepted by ${names}.` };
+}
+
+function customKeysPath() {
+  return path.join(app.getPath("userData"), "api-keys.json");
+}
+
+function readCustomKeyEntries() {
+  try {
+    const data = readJsonFile(customKeysPath());
+    return Array.isArray(data?.keys) ? data.keys : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeCustomKeyEntries(keys) {
+  fs.mkdirSync(path.dirname(customKeysPath()), { recursive: true });
+  fs.writeFileSync(customKeysPath(), JSON.stringify({ keys }, null, 2), "utf8");
+}
+
+function maskApiKey(key) {
+  if (key.length <= 10) return "…" + key.slice(-3);
+  return `${key.slice(0, 6)}…${key.slice(-4)}`;
+}
+
+async function syncCustomKeys() {
+  const entries = readCustomKeyEntries();
+  const results = [];
+  for (const entry of entries) {
+    const base = {
+      id: entry.id,
+      providerId: entry.providerId,
+      providerName: entry.providerName,
+      maskedKey: entry.maskedKey,
+      addedAt: entry.addedAt
+    };
+    let key = null;
+    try {
+      key = safeStorage.decryptString(Buffer.from(entry.key, "base64"));
+    } catch {
+      /* handled below */
+    }
+    if (!key) {
+      results.push({ ...base, ok: false, error: "Saved key could not be decrypted" });
+      continue;
+    }
+    const provider = CUSTOM_KEY_PROVIDERS[entry.providerId];
+    if (!provider) {
+      results.push({ ...base, ok: false, error: "Unknown provider" });
+      continue;
+    }
+    try {
+      const usage = await provider.fetchUsage(key);
+      if (!usage) {
+        results.push({ ...base, ok: false, error: `${provider.name} rejected the key` });
+      } else {
+        results.push({ ...base, ok: true, generatedAt: new Date().toISOString(), ...usage });
+      }
+    } catch (error) {
+      results.push({ ...base, ok: false, error: `Request failed: ${error.message}` });
+    }
+  }
+  return results;
+}
+
+async function addCustomKey(rawKey) {
+  const key = String(rawKey || "").trim();
+  if (key.length < 12 || key.length > 300 || /\s/.test(key)) {
+    return { ok: false, error: "Please paste a single API key without spaces." };
+  }
+  if (!safeStorage.isEncryptionAvailable()) {
+    return { ok: false, error: "System credential encryption is unavailable" };
+  }
+  const keyHash = crypto.createHash("sha256").update(key).digest("hex");
+  const entries = readCustomKeyEntries();
+  if (entries.some((entry) => entry.keyHash === keyHash)) {
+    return { ok: false, error: "This API key is already added." };
+  }
+  const detected = await detectCustomKey(key);
+  if (!detected.ok) return { ok: false, error: detected.error };
+  const entry = {
+    id: crypto.randomUUID(),
+    providerId: detected.providerId,
+    providerName: detected.providerName,
+    maskedKey: maskApiKey(key),
+    keyHash,
+    key: safeStorage.encryptString(key).toString("base64"),
+    addedAt: new Date().toISOString()
+  };
+  entries.push(entry);
+  writeCustomKeyEntries(entries);
+  return { ok: true, providerName: detected.providerName, keys: await syncCustomKeys() };
+}
+
+async function removeCustomKey(id) {
+  const entries = readCustomKeyEntries();
+  const next = entries.filter((entry) => entry.id !== id);
+  if (next.length !== entries.length) writeCustomKeyEntries(next);
+  return { ok: true, keys: await syncCustomKeys() };
 }
 
 async function verifyOpenCodeSession(ses, workspaceId) {
@@ -753,6 +1003,10 @@ ipcMain.handle("opencode-go:getUsage", async (event, payload = {}) => {
 });
 
 ipcMain.handle("zen:getBalance", async () => getOpenCodeZenBalance());
+
+ipcMain.handle("custom-keys:sync", async () => syncCustomKeys());
+ipcMain.handle("custom-keys:add", async (event, payload = {}) => addCustomKey(payload.key));
+ipcMain.handle("custom-keys:remove", async (event, payload = {}) => removeCustomKey(payload.id));
 
 ipcMain.handle("opencode-go:reconnect", async (event, payload = {}) => {
   const label = payload.label;

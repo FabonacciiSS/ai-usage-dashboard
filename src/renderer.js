@@ -32,7 +32,13 @@ const els = {
   goGmailSourceStatus: document.querySelector("#goGmailSourceStatus"),
   updatedAt: document.querySelector("#updatedAt"),
   syncAllButton: document.querySelector("#syncAllButton"),
-  themeToggleButton: document.querySelector("#themeToggleButton")
+  themeToggleButton: document.querySelector("#themeToggleButton"),
+  apiKeyForm: document.querySelector("#apiKeyForm"),
+  apiKeyInput: document.querySelector("#apiKeyInput"),
+  apiKeySubmit: document.querySelector("#apiKeySubmit"),
+  apiKeyMessage: document.querySelector("#apiKeyMessage"),
+  customKeysGrid: document.querySelector("#customKeysGrid"),
+  customKeysEmpty: document.querySelector("#customKeysEmpty")
 };
 
 let state = loadState();
@@ -275,6 +281,59 @@ function renderGoAccount(label, snapshot, accountEl, windowsEl, emptyEl, statusE
   statusEl.className = "status-good";
 }
 
+function escapeHtml(value) {
+  return String(value == null ? "" : value)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#039;");
+}
+
+function renderCustomKeyCard(item) {
+  const el = document.createElement("article");
+  el.className = "custom-key-card";
+  const head = `
+    <div class="ck-head">
+      <div class="ck-title">
+        <span class="ck-provider">${escapeHtml(item.providerName || item.providerId || "API key")}</span>
+        <span class="ck-key">${escapeHtml(item.maskedKey || "")}</span>
+      </div>
+      <button type="button" class="secondary small ck-remove" data-key-id="${escapeHtml(item.id)}">Remove</button>
+    </div>
+  `;
+  let body = "";
+  if (item.ok) {
+    if (item.kind === "balance") {
+      body = `<strong class="ck-value">${formatCompactCurrency(item.balance, item.currency)}</strong>
+        <small class="ck-note">${escapeHtml(item.note || "Balance")}</small>`;
+    } else if (item.kind === "catalog") {
+      body = `<strong class="ck-value">${formatNumber(item.modelCount)} models</strong>
+        <small class="ck-note">${escapeHtml(item.note || "Key valid")}</small>`;
+    } else {
+      body = `<strong class="ck-value">${escapeHtml(item.note || "Available")}</strong>`;
+    }
+  } else {
+    body = `<strong class="ck-value">--</strong>
+      <small class="ck-note status-warn">${escapeHtml(item.syncError || item.error || "Unavailable")}</small>`;
+  }
+  const foot = item.ok
+    ? item.syncError
+      ? `Last sync failed · showing ${formatDateTime(item.generatedAt)}`
+      : `Synced ${formatDateTime(item.generatedAt)}`
+    : "";
+  el.innerHTML = `${head}${body}<div class="row-meta ck-foot">${escapeHtml(foot)}</div>`;
+  return el;
+}
+
+function renderCustomKeys() {
+  if (!els.customKeysGrid) return;
+  const list = Array.isArray(state.customKeys) ? state.customKeys : [];
+  els.customKeysGrid.innerHTML = "";
+  els.customKeysEmpty.style.display = list.length ? "none" : "grid";
+  for (const item of list) els.customKeysGrid.appendChild(renderCustomKeyCard(item));
+}
+
 function render() {
   renderCodex();
   renderCar360();
@@ -282,6 +341,7 @@ function render() {
   renderZen();
   renderGoAccount("Github", state.goGithub, els.goGithubAccount, els.goGithubWindows, els.goGithubEmpty, els.goGithubSourceStatus);
   renderGoAccount("Gmail", state.goGmail, els.goGmailAccount, els.goGmailWindows, els.goGmailEmpty, els.goGmailSourceStatus);
+  renderCustomKeys();
   els.updatedAt.textContent = state.updatedAt ? `Updated ${formatDateTime(state.updatedAt)}` : "Waiting for sync";
 }
 
@@ -290,13 +350,14 @@ async function syncAll() {
   els.syncAllButton.disabled = true;
   els.syncAllButton.textContent = "Syncing...";
   try {
-    const [codex, car360, deepseek, zen, goGithub, goGmail] = await Promise.all([
+    const [codex, car360, deepseek, zen, goGithub, goGmail, customKeysRaw] = await Promise.all([
       window.usageBridge.getCodexUsageSnapshot({ force: true }),
       window.usageBridge.getCar360UsageSnapshot({ force: true }),
       window.usageBridge.getDeepSeekBalance(),
       window.usageBridge.getZenBalance(),
       window.usageBridge.getOpenCodeGoUsage({ label: "github" }),
-      window.usageBridge.getOpenCodeGoUsage({ label: "gmail" })
+      window.usageBridge.getOpenCodeGoUsage({ label: "gmail" }),
+      window.usageBridge.syncCustomKeys ? window.usageBridge.syncCustomKeys() : Promise.resolve([])
     ]);
     const keepLastSuccess = (previous, next) => {
       if (next?.ok) return next;
@@ -320,6 +381,23 @@ async function syncAll() {
       }
       return next;
     };
+    const mergeCustomKeys = (previous, next) => {
+      const prevById = new Map((previous || []).map((item) => [item.id, item]));
+      return (next || []).map((item) => {
+        if (item?.ok) return item;
+        const prev = prevById.get(item.id);
+        if (prev?.ok) {
+          return {
+            ...prev,
+            providerName: item.providerName || prev.providerName,
+            maskedKey: item.maskedKey || prev.maskedKey,
+            syncError: item.error || "Sync failed",
+            lastAttemptAt: new Date().toISOString()
+          };
+        }
+        return item;
+      });
+    };
 
     state = {
       codex: keepLastSuccess(state.codex, codex),
@@ -328,6 +406,7 @@ async function syncAll() {
       zen: keepLastSuccess(state.zen, zen),
       goGithub,
       goGmail,
+      customKeys: mergeCustomKeys(state.customKeys, customKeysRaw),
       updatedAt: new Date().toISOString()
     };
     saveState();
@@ -339,6 +418,52 @@ async function syncAll() {
 }
 
 els.syncAllButton.addEventListener("click", syncAll);
+
+els.apiKeyForm?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const key = els.apiKeyInput.value.trim();
+  if (!key || !window.usageBridge?.addCustomKey) return;
+  els.apiKeySubmit.disabled = true;
+  els.apiKeySubmit.textContent = "Detecting…";
+  els.apiKeyMessage.textContent = "Checking the key…";
+  els.apiKeyMessage.className = "row-meta key-message";
+  try {
+    const result = await window.usageBridge.addCustomKey(key);
+    if (result?.ok) {
+      els.apiKeyInput.value = "";
+      state.customKeys = result.keys || [];
+      saveState();
+      renderCustomKeys();
+      els.apiKeyMessage.textContent = `Added ${result.providerName || "API key"}.`;
+      els.apiKeyMessage.className = "row-meta key-message status-good";
+    } else {
+      els.apiKeyMessage.textContent = result?.error || "Could not recognize this API key.";
+      els.apiKeyMessage.className = "row-meta key-message status-warn";
+    }
+  } catch (error) {
+    els.apiKeyMessage.textContent = error.message || "Failed to add key";
+    els.apiKeyMessage.className = "row-meta key-message status-warn";
+  } finally {
+    els.apiKeySubmit.disabled = false;
+    els.apiKeySubmit.textContent = "Add key";
+  }
+});
+
+els.customKeysGrid?.addEventListener("click", async (event) => {
+  const button = event.target.closest("[data-key-id]");
+  if (!button || !window.usageBridge?.removeCustomKey) return;
+  button.disabled = true;
+  try {
+    const result = await window.usageBridge.removeCustomKey(button.dataset.keyId);
+    if (result?.keys) {
+      state.customKeys = result.keys;
+      saveState();
+      renderCustomKeys();
+    }
+  } finally {
+    button.disabled = false;
+  }
+});
 
 async function reconnectAccount(label, button) {
   if (!window.usageBridge?.reconnectOpenCodeGo) return;
