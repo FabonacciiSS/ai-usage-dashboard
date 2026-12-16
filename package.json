@@ -2,14 +2,60 @@
   "name": "ai-usage-dashboard",
   "version": "0.1.0",
   "private": true,
-  "description": "Local desktop dashboard for AI usage: ChatGPT Codex, Car360, DeepSeek and OpenCode Go quotas.",
+  "description": "Local desktop dashboard for AI usage: ChatGPT Codex, API Gateway, DeepSeek, OpenCode Zen and OpenCode Go quotas.",
+  "author": "FabonacciiSS",
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
     "dev": "electron .",
-    "check": "node --check src/main.js && node --check src/preload.js && node --check src/renderer.js"
+    "check": "node --check src/main.js && node --check src/preload.js && node --check src/renderer.js",
+    "dist": "electron-builder --win portable",
+    "pack": "electron-builder --win dir"
+  },
+  "build": {
+    "appId": "com.fabonacciiss.ai-usage-dashboard",
+    "productName": "AI Usage Dashboard",
+    "copyright": "Copyright © 2026 FabonacciiSS",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "scripts",
+        "to": "scripts",
+        "filter": [
+          "**/*",
+          "!__pycache__/**"
+        ]
+      }
+    ],
+    "asar": true,
+    "electronDist": "node_modules/electron/dist",
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "artifactName": "AIUsageDashboard.exe"
+    },
+    "portable": {
+      "artifactName": "AIUsageDashboard.exe",
+      "requestExecutionLevel": "user",
+      "unpackDirName": "ai-usage-dashboard"
+    }
   },
   "devDependencies": {
-    "electron": "^32.2.0"
+    "electron": "^32.2.0",
+    "electron-builder": "^26.18.0"
   }
 }

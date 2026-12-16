@@ -13,13 +13,17 @@ const OPENCODE_GO_BASE_URL = "https://opencode.ai";
 
 function readDotEnv() {
   const result = {};
-  // Merge every candidate so a project .env and a parent workspace .env can
-  // both contribute keys. Earlier files win.
+  // Merge every candidate so a project .env, a packaged install and a user-level
+  // config can all contribute keys. Earlier files win.
+  const portableDir = process.env.PORTABLE_EXECUTABLE_DIR;
   const candidates = [
     process.env.USAGE_DASHBOARD_ENV_FILE,
+    path.join(app.getPath("userData"), ".env"),
+    portableDir ? path.join(portableDir, ".env") : null,
+    app.isPackaged ? path.join(path.dirname(process.execPath), ".env") : null,
     path.join(os.homedir(), ".env"),
-    path.join(__dirname, "..", ".env"),
-    path.join(__dirname, "..", "..", ".env")
+    app.isPackaged ? null : path.join(__dirname, "..", ".env"),
+    app.isPackaged ? null : path.join(__dirname, "..", "..", ".env")
   ].filter(Boolean);
   for (const file of candidates) {
     let content;
@@ -367,13 +371,17 @@ function findCar360ApiKey() {
   if (env.CAR360_API_KEY) return env.CAR360_API_KEY;
 
   // Legacy opencode/Codex config files that still carry the gateway key.
-  const legacyOpencode = path.join(__dirname, "..", "..", "car360-apikey-for-opencode.json");
-  try {
-    const parsed = JSON.parse(fs.readFileSync(legacyOpencode, "utf8"));
-    const key = parsed?.provider?.openai?.options?.apiKey;
-    if (key) return key;
-  } catch {
-    /* ignore */
+  for (const legacyOpencode of [
+    path.join(app.getPath("userData"), "car360-apikey-for-opencode.json"),
+    path.join(__dirname, "..", "..", "car360-apikey-for-opencode.json")
+  ]) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(legacyOpencode, "utf8").replace(/^\uFEFF/, ""));
+      const key = parsed?.provider?.openai?.options?.apiKey;
+      if (key) return key;
+    } catch {
+      /* ignore */
+    }
   }
 
   for (const p of [
@@ -472,6 +480,72 @@ function findOpenCodeAuthFile() {
   return null;
 }
 
+function readJsonFile(file) {
+  return JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
+}
+
+function codexScriptsDir() {
+  return app.isPackaged ? path.join(process.resourcesPath, "scripts") : path.join(__dirname, "..", "scripts");
+}
+
+function runCodexHelper(tokens) {
+  const dir = codexScriptsDir();
+  const env = {
+    ...process.env,
+    OPENAI_ACCESS_TOKEN: tokens.access,
+    OPENAI_REFRESH_TOKEN: tokens.refresh || "",
+    OPENAI_TOKEN_EXPIRES: String(tokens.expires || 0)
+  };
+  const systemRoot = process.env.SystemRoot || "C:\\Windows";
+  const powershell = path.join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+
+  const pythonRunner = {
+    name: "Python helper",
+    cmd: process.env.PYTHON || "python",
+    args: [path.join(dir, "codex_pyfetch.py")]
+  };
+  const psRunner = {
+    name: "PowerShell helper",
+    cmd: fs.existsSync(powershell) ? powershell : "powershell.exe",
+    args: ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", path.join(dir, "codex_fetch.ps1")]
+  };
+  // Packaged builds prefer PowerShell (present on every Windows machine); dev
+  // falls back from Python so existing setups keep working.
+  const runners = app.isPackaged ? [psRunner, pythonRunner] : [pythonRunner, psRunner];
+
+  return new Promise((resolve) => {
+    let index = 0;
+    const failures = [];
+    const next = () => {
+      if (index >= runners.length) {
+        resolve({ payload: null, error: failures.join("; ") || "No Codex helper available" });
+        return;
+      }
+      const runner = runners[index++];
+      execFile(
+        runner.cmd,
+        runner.args,
+        { encoding: "utf8", timeout: 60000, env, windowsHide: true },
+        (error, stdout) => {
+          let payload = null;
+          try {
+            payload = JSON.parse(String(stdout || "").trim().replace(/^\uFEFF/, ""));
+          } catch {
+            payload = null;
+          }
+          if (!error && payload) {
+            resolve({ payload, error: null });
+            return;
+          }
+          failures.push(`${runner.name}: ${error ? String(error.message).split("\n")[0] : "invalid JSON output"}`);
+          next();
+        }
+      );
+    };
+    next();
+  });
+}
+
 let lastCodexSnapshot = null;
 const SNAPSHOT_TTL_MS = 60 * 1000;
 
@@ -492,7 +566,7 @@ async function getCodexUsageSnapshot({ force }) {
 
   let auth;
   try {
-    auth = JSON.parse(fs.readFileSync(authFile, "utf8")).openai;
+    auth = readJsonFile(authFile).openai;
   } catch (error) {
     return { ok: false, error: `Failed to read ${authFile}: ${error.message}` };
   }
@@ -501,44 +575,16 @@ async function getCodexUsageSnapshot({ force }) {
     return { ok: false, error: "No OpenAI OAuth credentials found in opencode auth.json." };
   }
 
-  // Token refresh also runs inside the Python helper: OpenAI rejects Electron's
-  // region on the refresh call, but accepts the same request from Python.
-  let currentAuth = { ...auth };
-  const helper = path.join(__dirname, "..", "scripts", "codex_pyfetch.py");
-  const raw = await new Promise((resolve) => {
-    execFile(
-      process.env.PYTHON || "python",
-      [helper],
-      {
-        encoding: "utf8",
-        timeout: 45000,
-        env: {
-          ...process.env,
-          OPENAI_ACCESS_TOKEN: currentAuth.access,
-          OPENAI_REFRESH_TOKEN: currentAuth.refresh || "",
-          OPENAI_TOKEN_EXPIRES: String(currentAuth.expires || 0)
-        }
-      },
-      (error, stdout) => {
-        if (error) {
-          resolve(JSON.stringify({ ok: false, error: `Python helper failed: ${error.message}` }));
-          return;
-        }
-        resolve(stdout);
-      }
-    );
-  });
-
-  let payload;
-  try {
-    payload = JSON.parse(raw);
-  } catch {
-    return { ok: false, error: "Codex fetch helper returned invalid JSON" };
+  // Token refresh also runs inside a local helper: OpenAI rejects Electron's
+  // region on the refresh call, but accepts the same request from Python/PowerShell.
+  const { payload, error: helperError } = await runCodexHelper(auth);
+  if (!payload) {
+    return { ok: false, error: `Codex fetch helper failed: ${helperError}` };
   }
 
   if (payload.refreshed && payload.access) {
     try {
-      const parsed = JSON.parse(fs.readFileSync(authFile, "utf8"));
+      const parsed = readJsonFile(authFile);
       parsed.openai = {
         ...parsed.openai,
         access: payload.access,
@@ -614,6 +660,7 @@ ipcMain.handle("theme:get", () => ({
 }));
 
 app.whenReady().then(() => {
+  app.setAppUserModelId("com.fabonacciiss.ai-usage-dashboard");
   importOpenCodeGoSessionFromEnvironment();
   createWindow();
 

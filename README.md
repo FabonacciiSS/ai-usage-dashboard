@@ -2,11 +2,15 @@
 
 一个本地桌面仪表盘，把散落在多个网页/控制台里的 AI 用量与额度汇总到一个窗口，避免反复登录查看。界面跟随系统深浅色，也可在右上角手动切换 系统 / 浅色 / 深色。
 
+[![下载 Windows 版](https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-Windows_x64_%E5%8D%95%E6%96%87%E4%BB%B6-1D1D1F?style=for-the-badge&labelColor=3A3A3C)](https://github.com/FabonacciiSS/ai-usage-dashboard/releases/latest/download/AIUsageDashboard.exe)
+
+约 75 MB · 单文件 exe，双击即用，不用装 Node.js、Python，也不用开终端 · 未签名，SmartScreen 提示时选「更多信息 → 仍要运行」
+
 ![AI Usage Dashboard](assets/dashboard.png)
 
 ## 支持的数据源
 
-- **ChatGPT Codex** — 5 小时与每周窗口的用量百分比和重置时间。
+- **ChatGPT Codex** — 当前套餐的 Codex 用量窗口（5 小时 / 每周 / 每月，取决于套餐）百分比和重置时间。
 - **API Gateway** — 任意 OpenAI 兼容的网关 / 共享订阅接口的每日用量：限额、已用金额、剩余与请求数。
 - **DeepSeek API** — 实时账户余额。
 - **OpenCode Zen** — 按量付费的充值余额（与下面同一账号）。
@@ -14,18 +18,45 @@
 
 所有数据由本机应用直接调用官方接口获取，刷新一次或在后台定时同步。
 
-## 什么是 API Gateway 额度？
+## 下载即用的 exe
 
-有的订阅是按"团队共享"提供的，会包装成一个 **OpenAI 兼容的 API 网关（gateway）** 供多个工具共用——例如 OpenCode 里配置为 custom provider，或通过 CC Switch 之类的工具接入 Codex/Claude。这类接口通常有**按天 / 按周 / 按月的额度限制**。本仪表盘的 **Gateway** 卡片就是用来实时跟踪这类共享订阅的额度，避免估算剩余。
+从 [Releases 最新版](https://github.com/FabonacciiSS/ai-usage-dashboard/releases/latest/download/AIUsageDashboard.exe) 下载 `AIUsageDashboard.exe`，双击运行即可：
 
-你可以在 `src/main.js` 顶部把网关地址换成自己使用的任意 OpenAI 兼容网关即可复用该卡片（配合环境变量或 `~/.codex/auth.json` 中的 API key）。
+- 单文件便携版：首次运行会解压运行环境到临时目录，不会写入系统目录。
+- 未做代码签名，SmartScreen 可能提示「已保护你的电脑」，点「更多信息 → 仍要运行」。
+- API Key 放在 `%APPDATA%\codex-usage-desktop-dashboard\.env`（或 exe 旁边的 `.env`）：
 
-## 启动
+```dotenv
+DEEPSEEK_API_KEY=...
+OPENCODE_GO_API_KEY_1=oc_sk_...
+OPENCODE_GO_API_KEY_2=oc_sk_...
+CAR360_API_KEY=...        # 可选，API Gateway 卡片
+```
+
+- Codex 卡片读取本机 opencode 的登录信息（`~/.local/share/opencode/auth.json`），需要本机已用 opencode 登录过 OpenAI。
+- OpenCode Zen 余额共用 Gmail 账号的网页会话；会话过期时在 Gmail 卡片点一次 **Reconnect**，登录后即可恢复。
+
+## 从源码启动
 
 ```bash
 npm install
 npm start
 ```
+
+## 构建 exe
+
+```powershell
+npm install
+.\tools\publish.ps1      # 生成 dist\AIUsageDashboard.exe
+```
+
+`package.json` 的 `build` 字段是 electron-builder 配置；`electronDist` 指向本地 `node_modules\electron\dist`，构建时不必重新下载 Electron。`.\tools\publish.ps1 -Folder` 可生成免打包的单目录版本（`dist\win-unpacked`）便于调试。
+
+## 什么是 API Gateway 额度？
+
+有的订阅是按"团队共享"提供的，会包装成一个 **OpenAI 兼容的 API 网关（gateway）** 供多个工具共用——例如 OpenCode 里配置为 custom provider，或通过 CC Switch 之类的工具接入 Codex/Claude。这类接口通常有**按天 / 按周 / 按月的额度限制**。本仪表盘的 **Gateway** 卡片就是用来实时跟踪这类共享订阅的额度，避免估算剩余。
+
+你可以在 `src/main.js` 顶部把网关地址换成自己使用的任意 OpenAI 兼容网关即可复用该卡片（配合环境变量或 `~/.codex/auth.json` 中的 API key）。
 
 ## OpenCode Go 与 Zen
 

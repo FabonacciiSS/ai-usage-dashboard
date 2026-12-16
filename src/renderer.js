@@ -1,6 +1,8 @@
 const STORAGE_KEY = "ai-usage-dashboard-v2";
 
 const els = {
+  codexPrimaryLabel: document.querySelector("#codexPrimaryLabel"),
+  codexWeekLabel: document.querySelector("#codexWeekLabel"),
   codexH5Used: document.querySelector("#codexH5Used"),
   codexH5Progress: document.querySelector("#codexH5Progress"),
   codexH5Remaining: document.querySelector("#codexH5Remaining"),
@@ -120,13 +122,31 @@ function setProgress(element, percent) {
   element.dataset.tone = tone(value);
 }
 
+function codexWindowLabel(window, fallback) {
+  const seconds = Number(window?.limit_window_seconds) || 0;
+  if (seconds === 18000) return "5 hours";
+  if (seconds === 604800) return "weekly";
+  if (seconds >= 2592000) return "monthly";
+  if (seconds >= 86400) return `${Math.round(seconds / 86400)} days`;
+  if (seconds >= 3600) return `${Math.round(seconds / 3600)} hours`;
+  return fallback;
+}
+
 function renderCodex() {
   const snapshot = state.codex;
   const primary = snapshot?.ok ? snapshot.data?.rate_limit?.primary_window : null;
   const weekly = snapshot?.ok ? snapshot.data?.rate_limit?.secondary_window : null;
-  if (!primary || !weekly) {
+  if (els.codexPrimaryLabel) {
+    els.codexPrimaryLabel.textContent = `ChatGPT Codex · ${primary ? codexWindowLabel(primary, "5 hours") : "5 hours"}`;
+    els.codexWeekLabel.textContent = `ChatGPT Codex · ${weekly ? codexWindowLabel(weekly, "weekly") : "weekly"}`;
+  }
+  if (!primary) {
+    els.codexH5Used.textContent = "--";
     els.codexH5Remaining.textContent = snapshot?.error || "Unavailable";
+    setProgress(els.codexH5Progress, 0);
+    els.codexWeekUsed.textContent = "--";
     els.codexWeekRemaining.textContent = snapshot?.error || "Unavailable";
+    setProgress(els.codexWeekProgress, 0);
     els.codexSourceStatus.textContent = "Unavailable";
     els.codexSourceStatus.className = "status-warn";
     return;
@@ -134,12 +154,19 @@ function renderCodex() {
   els.codexH5Used.textContent = `${primary.used_percent || 0}%`;
   els.codexH5Remaining.textContent = `Resets in ${formatDuration(primary.reset_after_seconds)}`;
   setProgress(els.codexH5Progress, primary.used_percent);
-  els.codexWeekUsed.textContent = `${weekly.used_percent || 0}%`;
-  els.codexWeekRemaining.textContent = `Resets in ${formatDuration(weekly.reset_after_seconds)}`;
-  setProgress(els.codexWeekProgress, weekly.used_percent);
+  if (weekly) {
+    els.codexWeekUsed.textContent = `${weekly.used_percent || 0}%`;
+    els.codexWeekRemaining.textContent = `Resets in ${formatDuration(weekly.reset_after_seconds)}`;
+    setProgress(els.codexWeekProgress, weekly.used_percent);
+  } else {
+    els.codexWeekUsed.textContent = "--";
+    els.codexWeekRemaining.textContent = "Not available on this plan";
+    setProgress(els.codexWeekProgress, 0);
+  }
+  const plan = snapshot.data?.plan_type ? ` · ${snapshot.data.plan_type} plan` : "";
   els.codexSourceStatus.textContent = snapshot.syncError
     ? `Last sync failed · showing ${formatDateTime(snapshot.generatedAt)}`
-    : `Synced ${formatDateTime(snapshot.generatedAt)}`;
+    : `Synced ${formatDateTime(snapshot.generatedAt)}${plan}`;
   els.codexSourceStatus.className = snapshot.syncError ? "status-warn" : "status-good";
 }
 
@@ -179,8 +206,10 @@ function renderDeepSeek() {
   const currency = info.currency === "CNY" ? "CNY" : info.currency || "USD";
   els.deepseekBalance.innerHTML = `<span class="nowrap">${formatCompactCurrency(info.total_balance, currency)}</span>`;
   els.deepseekStatus.textContent = snapshot.data.is_available ? "API available" : "API unavailable";
-  els.deepseekSourceStatus.textContent = `Synced ${formatDateTime(snapshot.generatedAt)}`;
-  els.deepseekSourceStatus.className = snapshot.data.is_available ? "status-good" : "status-danger";
+  els.deepseekSourceStatus.textContent = snapshot.syncError
+    ? `Last sync failed · showing ${formatDateTime(snapshot.generatedAt)}`
+    : `Synced ${formatDateTime(snapshot.generatedAt)}`;
+  els.deepseekSourceStatus.className = snapshot.syncError || !snapshot.data.is_available ? "status-warn" : "status-good";
 }
 
 function renderZen() {
@@ -193,9 +222,15 @@ function renderZen() {
     return;
   }
   els.zenBalance.innerHTML = `<span class="nowrap">${formatCompactCurrency(snapshot.balanceUsd, "USD")}</span>`;
-  els.zenStatus.textContent = snapshot.mode === "pay-as-you-go" ? "Pay-as-you-go" : "Prepaid balance";
-  els.zenSourceStatus.textContent = `Synced ${formatDateTime(snapshot.generatedAt)}`;
-  els.zenSourceStatus.className = "status-good";
+  if (snapshot.syncError) {
+    els.zenStatus.textContent = `${snapshot.syncError} · click Reconnect`;
+  } else {
+    els.zenStatus.textContent = snapshot.mode === "pay-as-you-go" ? "Pay-as-you-go" : "Prepaid balance";
+  }
+  els.zenSourceStatus.textContent = snapshot.syncError
+    ? `Last sync failed · showing ${formatDateTime(snapshot.generatedAt)}`
+    : `Synced ${formatDateTime(snapshot.generatedAt)}`;
+  els.zenSourceStatus.className = snapshot.syncError ? "status-warn" : "status-good";
 }
 
 function renderGoWindow(entry, label) {
