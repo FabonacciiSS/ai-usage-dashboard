@@ -44,10 +44,14 @@
           ]
         }
       ],
-      "artifactName": "AIUsageDashboard.exe"
+      "icon": "build/icon.ico",
+      "artifactName": "AIUsage.exe"
+    },
+    "nsis": {
+      "installerIcon": "build/icon.ico"
     },
     "portable": {
-      "artifactName": "AIUsageDashboard.exe",
+      "artifactName": "AIUsage.exe",
       "requestExecutionLevel": "user",
       "unpackDirName": "ai-usage-dashboard"
     }

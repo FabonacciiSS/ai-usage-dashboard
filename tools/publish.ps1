@@ -1,9 +1,9 @@
 # Builds the downloadable single-file Windows build.
 #
-#   .\tools\publish.ps1            # single-file dist\AIUsageDashboard.exe
+#   .\tools\publish.ps1            # single-file dist\AIUsage.exe
 #   .\tools\publish.ps1 -Folder    # unpacked folder build (dist\win-unpacked) for debugging
 #
-# Single-file output: dist\AIUsageDashboard.exe
+# Single-file output: dist\AIUsage.exe
 #
 # The exe is a portable Electron build: it unpacks itself to %TEMP%\ai-usage-dashboard
 # and runs the app, so nothing has to sit next to it. API keys are read from
@@ -31,6 +31,6 @@ if ($Folder) {
 
 npm run dist
 
-$exe = Join-Path $root 'dist\AIUsageDashboard.exe'
-if (-not (Test-Path $exe)) { throw 'no dist\AIUsageDashboard.exe produced' }
+$exe = Join-Path $root 'dist\AIUsage.exe'
+if (-not (Test-Path $exe)) { throw 'no dist\AIUsage.exe produced' }
 Write-Host ("exe      {0}  ({1:N1} MB)" -f $exe, ((Get-Item $exe).Length / 1MB))

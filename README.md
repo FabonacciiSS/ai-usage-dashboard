@@ -2,9 +2,11 @@
 
 一个本地桌面仪表盘，把散落在多个网页/控制台里的 AI 用量与额度汇总到一个窗口，避免反复登录查看。界面跟随系统深浅色，也可在右上角手动切换 系统 / 浅色 / 深色。
 
-[![下载 Windows 版](https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-Windows_x64_%E5%8D%95%E6%96%87%E4%BB%B6-1D1D1F?style=for-the-badge&labelColor=3A3A3C)](https://github.com/FabonacciiSS/ai-usage-dashboard/releases/latest/download/AIUsageDashboard.exe)
+[![下载 Windows 版](https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-Windows_x64_%E5%8D%95%E6%96%87%E4%BB%B6-1D1D1F?style=for-the-badge&labelColor=3A3A3C)](https://github.com/FabonacciiSS/ai-usage-dashboard/releases/latest/download/AIUsage.exe)
 
 约 75 MB · 单文件 exe，双击即用，不用装 Node.js、Python，也不用开终端 · 未签名，SmartScreen 提示时选「更多信息 → 仍要运行」
+
+下载后得到 `AIUsage.exe`，放在任意目录都能运行。
 
 ![AI Usage Dashboard](assets/dashboard.png)
 
@@ -20,7 +22,7 @@
 
 ## 下载即用的 exe
 
-从 [Releases 最新版](https://github.com/FabonacciiSS/ai-usage-dashboard/releases/latest/download/AIUsageDashboard.exe) 下载 `AIUsageDashboard.exe`，双击运行即可：
+从 [Releases 最新版](https://github.com/FabonacciiSS/ai-usage-dashboard/releases/latest/download/AIUsage.exe) 下载 `AIUsage.exe`，双击运行即可：
 
 - 单文件便携版：首次运行会解压运行环境到临时目录，不会写入系统目录。
 - 未做代码签名，SmartScreen 可能提示「已保护你的电脑」，点「更多信息 → 仍要运行」。
@@ -47,7 +49,7 @@ npm start
 
 ```powershell
 npm install
-.\tools\publish.ps1      # 生成 dist\AIUsageDashboard.exe
+.\tools\publish.ps1      # 生成 dist\AIUsage.exe
 ```
 
 `package.json` 的 `build` 字段是 electron-builder 配置；`electronDist` 指向本地 `node_modules\electron\dist`，构建时不必重新下载 Electron。`.\tools\publish.ps1 -Folder` 可生成免打包的单目录版本（`dist\win-unpacked`）便于调试。
