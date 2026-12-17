@@ -33,6 +33,8 @@ const els = {
   updatedAt: document.querySelector("#updatedAt"),
   syncAllButton: document.querySelector("#syncAllButton"),
   themeToggleButton: document.querySelector("#themeToggleButton"),
+  codexReconnect: document.querySelector("#codexReconnect"),
+  zenReconnect: document.querySelector("#zenReconnect"),
   apiKeyForm: document.querySelector("#apiKeyForm"),
   apiKeyInput: document.querySelector("#apiKeyInput"),
   apiKeySubmit: document.querySelector("#apiKeySubmit"),
@@ -418,6 +420,52 @@ async function syncAll() {
 }
 
 els.syncAllButton.addEventListener("click", syncAll);
+
+els.codexReconnect?.addEventListener("click", async () => {
+  if (!window.usageBridge?.reconnectCodex) return;
+  const button = els.codexReconnect;
+  button.disabled = true;
+  button.textContent = "Waiting…";
+  els.codexSourceStatus.textContent = "Complete sign-in in your browser…";
+  els.codexSourceStatus.className = "status-warn";
+  try {
+    const result = await window.usageBridge.reconnectCodex();
+    if (result?.ok) {
+      await syncAll();
+    } else {
+      els.codexSourceStatus.textContent = `Reconnect failed: ${result?.error || "Unknown error"}`;
+      els.codexSourceStatus.className = "status-warn";
+    }
+  } catch (error) {
+    els.codexSourceStatus.textContent = `Reconnect failed: ${error.message || error}`;
+    els.codexSourceStatus.className = "status-warn";
+  } finally {
+    button.disabled = false;
+    button.textContent = "Reconnect";
+  }
+});
+
+els.zenReconnect?.addEventListener("click", async () => {
+  if (!window.usageBridge?.reconnectOpenCodeGo) return;
+  const button = els.zenReconnect;
+  button.disabled = true;
+  button.textContent = "Waiting…";
+  try {
+    const result = await window.usageBridge.reconnectOpenCodeGo({ label: "gmail" });
+    if (result?.ok) {
+      await syncAll();
+    } else if (!result?.canceled) {
+      els.zenStatus.textContent = result?.error || "Reconnect failed";
+    } else {
+      renderZen();
+    }
+  } catch (error) {
+    els.zenStatus.textContent = error.message || "Reconnect failed";
+  } finally {
+    button.disabled = false;
+    button.textContent = "Reconnect";
+  }
+});
 
 els.apiKeyForm?.addEventListener("submit", async (event) => {
   event.preventDefault();

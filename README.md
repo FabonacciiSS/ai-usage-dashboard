@@ -36,8 +36,8 @@ OPENCODE_GO_API_KEY_2=oc_sk_...
 CAR360_API_KEY=...        # 可选，API Gateway 卡片
 ```
 
-- Codex 卡片读取本机 opencode 的登录信息（`~/.local/share/opencode/auth.json`），需要本机已用 opencode 登录过 OpenAI。
-- OpenCode Zen 余额共用 Gmail 账号的网页会话；会话过期时在 Gmail 卡片点一次 **Reconnect**，登录后即可恢复。
+- Codex 卡片右上角的 **Reconnect** 会打开系统浏览器完成 ChatGPT 登录并自动保存令牌；不点也可以读取本机 opencode 的登录信息（`~/.local/share/opencode/auth.json`）。
+- OpenCode Zen 余额共用 Gmail 账号的网页会话；会话过期时在 Zen 或 Gmail 卡片点一次 **Reconnect**，登录后即可恢复。
 
 ## 从源码启动
 
@@ -73,9 +73,21 @@ OPENCODE_GO_API_KEY_2=oc_sk_...
 
 放在项目 `.env`、上级目录 `.env` 或本机环境变量中均可（会按顺序合并读取）。
 
-**OpenCode Zen** 是充值余额制（用的同一个 Gmail 账号），它的余额接口只接受网页会话。Gmail 卡片右上角的 **Reconnect** 用于刷新该会话，登录一次后即可长期自动读取；会话过期时再点一次即可。
+**OpenCode Zen** 是充值余额制（用的同一个 Gmail 账号），它的余额接口只接受网页会话。Zen 或 Gmail 卡片右上角的 **Reconnect** 用于刷新该会话，登录一次后即可长期自动读取；会话过期时再点一次即可。
 
 > 说明：新版 OpenCode Console 把导航改为 Activity / Go / Models / Providers / Controls / Settings，并新增了 Service accounts（机器身份，用于 CI/自动化）、Go Teams 与 Extra Usage（额度用尽后使用余额）。Go 用量接口已支持 API key 直接调用，因此仪表盘不再需要为 Go 维护登录态。
+
+## ChatGPT Codex 登录 / 重连
+
+Codex 卡片右上角有 **Reconnect** 按钮：
+
+1. 点击后会打开系统默认浏览器进入 ChatGPT 登录页（OpenAI 登录页带 Cloudflare 校验，无法在应用内嵌窗口完成）。
+2. 登录完成后浏览器跳回本机 `http://localhost:1455/auth/callback`，应用捕获授权码并通过本机网络栈换取 OAuth 令牌。
+3. 令牌用 Windows 凭据（DPAPI）加密保存在 `%APPDATA%\codex-usage-desktop-dashboard\codex-auth.json`，随后自动刷新 Codex 用量。不需要再运行 `opencode auth login`。
+
+也可以继续使用已有的 opencode 登录（`~/.local/share/opencode/auth.json`）作为初始凭据。
+
+> 说明：OpenAI 的访问令牌可能提前失效（API 返回 `token_expired`）。应用现在会在收到 401 时自动刷新一次并重试；只有刷新令牌也失效时才需要点 Reconnect。
 
 ## 添加其他 API Key
 
@@ -99,6 +111,7 @@ OPENCODE_GO_API_KEY_2=oc_sk_...
 本项目只在你自己的电脑上运行，不会收集或上传任何数据：
 
 - 所有 API Key 从本机环境变量或本目录下的 `.env` 文件读取（`.env` 已被 gitignore，不会进仓库）；在界面粘贴的其他 API Key 用 Windows 凭据加密保存在本机 `api-keys.json`。
+- ChatGPT Codex 通过 Reconnect 登录得到的 OAuth 令牌同样用 Windows 凭据加密保存在本机 `codex-auth.json`。
 - 用量数据直接请求官方接口，不经过第三方中转。
 - OpenCode Go 登录会话用 Windows 凭据加密后仅保存在本机；明文 Cookie 导入后立即删除。
 - 打开源码即可核对：凭据只出现在主进程，不会写入页面存储或任何日志。

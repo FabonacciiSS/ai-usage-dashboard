@@ -208,6 +208,20 @@ button.secondary:hover {
   letter-spacing: 0.01em;
 }
 
+.metric-card.has-action .metric-label {
+  padding-right: 90px;
+}
+
+.card-reconnect {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 1.3;
+}
+
 .metric-card strong {
   display: block;
   font-family: var(--mono);

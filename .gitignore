@@ -26,6 +26,7 @@ capture-verify.js
 migrate-*.js
 opencode-go-sessions.json
 api-keys.json
+codex-auth.json
 
 # OS / editor
 .DS_Store

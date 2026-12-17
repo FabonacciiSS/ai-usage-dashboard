@@ -10,10 +10,53 @@ import uuid
 CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
 TOKEN_URL = "https://auth.openai.com/oauth/token"
 USAGE_URL = "https://chatgpt.com/backend-api/codex/usage"
+REDIRECT_URI = "http://localhost:1455/auth/callback"
 UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 )
+
+
+def post_form(url, form):
+    data = urllib.parse.urlencode(form).encode()
+    req = urllib.request.Request(
+        url,
+        data=data,
+        headers={"Content-Type": "application/x-www-form-urlencoded", "User-Agent": UA},
+    )
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        return json.loads(resp.read().decode("utf-8", "replace"))
+
+
+# Mode 1: exchange the authorization code captured by the app's local callback server.
+auth_code = os.environ.get("OPENAI_AUTH_CODE", "").strip()
+code_verifier = os.environ.get("OPENAI_CODE_VERIFIER", "").strip()
+if auth_code and code_verifier:
+    try:
+        tokens = post_form(
+            TOKEN_URL,
+            {
+                "grant_type": "authorization_code",
+                "code": auth_code,
+                "redirect_uri": REDIRECT_URI,
+                "client_id": CLIENT_ID,
+                "code_verifier": code_verifier,
+            },
+        )
+        print(json.dumps({"ok": True, "tokens": tokens}))
+    except urllib.error.HTTPError as e:
+        print(
+            json.dumps(
+                {
+                    "ok": False,
+                    "status": e.code,
+                    "error": e.read().decode("utf-8", "replace")[:500],
+                }
+            )
+        )
+    except Exception as e:  # noqa: BLE001
+        print(json.dumps({"ok": False, "error": str(e)}))
+    sys.exit(0)
 
 access = os.environ.get("OPENAI_ACCESS_TOKEN", "").strip()
 refresh = os.environ.get("OPENAI_REFRESH_TOKEN", "").strip()
@@ -27,21 +70,15 @@ new_expires = None
 
 def refresh_token():
     global access, refreshed, new_refresh, new_expires
-    data = urllib.parse.urlencode(
+    body = post_form(
+        TOKEN_URL,
         {
             "grant_type": "refresh_token",
             "client_id": CLIENT_ID,
             "redirect_uri": "https://openai.com/app",
             "refresh_token": refresh,
-        }
-    ).encode()
-    req = urllib.request.Request(
-        TOKEN_URL,
-        data=data,
-        headers={"Content-Type": "application/x-www-form-urlencoded", "User-Agent": UA},
+        },
     )
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        body = json.loads(resp.read().decode("utf-8", "replace"))
     access = body.get("access_token", "")
     new_refresh = body.get("refresh_token")
     expires_in = int(body.get("expires_in", 0) or 0)
@@ -80,30 +117,47 @@ headers = {
 }
 
 last_error = None
-for attempt in range(2):
+for attempt in range(3):
     try:
         req = urllib.request.Request(USAGE_URL, headers=headers)
         with urllib.request.urlopen(req, timeout=25) as resp:
             data = json.loads(resp.read().decode("utf-8", "replace"))
-        print(
-            json.dumps(
-                {
-                    "ok": True,
-                    "status": resp.status,
-                    "data": data,
-                    "refreshed": refreshed,
-                    "access": access if refreshed else None,
-                    "refresh": new_refresh,
-                    "expires": new_expires,
-                }
-            )
-        )
+            status_code = resp.status
+        out = {"ok": True, "status": status_code, "data": data, "refreshed": refreshed}
+        if refreshed:
+            out["access"] = access
+            out["refresh"] = new_refresh
+            out["expires"] = new_expires
+        print(json.dumps(out))
         sys.exit(0)
     except urllib.error.HTTPError as e:
-        last_error = {"status": e.code, "error": e.read().decode("utf-8", "replace")[:500]}
+        detail = e.read().decode("utf-8", "replace")[:500]
+        last_error = {"status": e.code, "error": detail}
+        # The API can reject a token whose local expiry still looks valid
+        # ("token_expired"): refresh once even if the clock check did not fire.
+        if e.code == 401 and refresh and not refreshed:
+            try:
+                refresh_token()
+                headers["Authorization"] = "Bearer " + access
+                continue
+            except urllib.error.HTTPError as re_err:
+                last_error["refreshFailed"] = True
+                last_error["refreshError"] = re_err.read().decode("utf-8", "replace")[:300]
+            except Exception as re_err:  # noqa: BLE001
+                last_error["refreshFailed"] = True
+                last_error["refreshError"] = str(re_err)[:300]
     except Exception as e:  # noqa: BLE001
         last_error = {"error": str(e)}
-    if attempt == 0:
+    if attempt < 2:
         time.sleep(1.0)
 
-print(json.dumps({"ok": False, "refreshed": refreshed, **(last_error or {"error": "Unknown error"})}))
+out = {"ok": False, "refreshed": refreshed}
+if refreshed:
+    out["access"] = access
+    out["refresh"] = new_refresh
+    out["expires"] = new_expires
+if last_error:
+    out.update(last_error)
+else:
+    out["error"] = "Unknown error"
+print(json.dumps(out))

@@ -1,7 +1,8 @@
-const { app, BrowserWindow, ipcMain, nativeTheme, safeStorage, session } = require("electron");
+const { app, BrowserWindow, ipcMain, nativeTheme, safeStorage, session, shell } = require("electron");
 const path = require("path");
 const os = require("os");
 const fs = require("fs");
+const http = require("http");
 const crypto = require("crypto");
 const { execFile } = require("child_process");
 
@@ -11,6 +12,8 @@ app.setPath("userData", path.join(app.getPath("appData"), "codex-usage-desktop-d
 const CAR360_BASE_URL = "https://ai.car360.info";
 const CAR360_USAGE_URL = `${CAR360_BASE_URL}/v1/usage`;
 const OPENCODE_GO_BASE_URL = "https://opencode.ai";
+const CODEX_OAUTH_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann";
+const CODEX_OAUTH_PORT = 1455;
 
 function readDotEnv() {
   const result = {};
@@ -713,10 +716,12 @@ async function getCar360UsageSnapshot({ force }) {
   return data;
 }
 
-function findOpenCodeAuthFile() {
+function findCodexAuthFile() {
   const candidates = [];
   if (process.env.OPENCODE_AUTH_FILE) candidates.push(process.env.OPENCODE_AUTH_FILE);
   candidates.push(
+    // Tokens saved by the in-app Reconnect (DPAPI-encrypted) take precedence.
+    path.join(app.getPath("userData"), "codex-auth.json"),
     path.join(os.homedir(), ".local", "share", "opencode", "auth.json"),
     path.join(os.homedir(), "AppData", "Roaming", "opencode", "auth.json")
   );
@@ -734,18 +739,43 @@ function readJsonFile(file) {
   return JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
 }
 
+function decryptCodexAuth(auth) {
+  if (!auth?.encrypted) return auth;
+  if (!safeStorage.isEncryptionAvailable()) return null;
+  try {
+    return {
+      ...auth,
+      access: safeStorage.decryptString(Buffer.from(auth.access || "", "base64")),
+      refresh: auth.refresh ? safeStorage.decryptString(Buffer.from(auth.refresh || "", "base64")) : ""
+    };
+  } catch {
+    return null;
+  }
+}
+
+function encryptCodexAuth(auth) {
+  return {
+    type: auth.type || "oauth",
+    encrypted: true,
+    access: safeStorage.encryptString(String(auth.access || "")).toString("base64"),
+    refresh: auth.refresh ? safeStorage.encryptString(String(auth.refresh)).toString("base64") : "",
+    expires: auth.expires || null,
+    accountId: auth.accountId || undefined
+  };
+}
+
 function codexScriptsDir() {
   return app.isPackaged ? path.join(process.resourcesPath, "scripts") : path.join(__dirname, "..", "scripts");
 }
 
-function runCodexHelper(tokens) {
+function runCodexHelper(tokens, extraEnv = {}) {
   const dir = codexScriptsDir();
-  const env = {
-    ...process.env,
-    OPENAI_ACCESS_TOKEN: tokens.access,
-    OPENAI_REFRESH_TOKEN: tokens.refresh || "",
-    OPENAI_TOKEN_EXPIRES: String(tokens.expires || 0)
-  };
+  const env = { ...process.env, ...extraEnv };
+  if (tokens) {
+    env.OPENAI_ACCESS_TOKEN = tokens.access;
+    env.OPENAI_REFRESH_TOKEN = tokens.refresh || "";
+    env.OPENAI_TOKEN_EXPIRES = String(tokens.expires || 0);
+  }
   const systemRoot = process.env.SystemRoot || "C:\\Windows";
   const powershell = path.join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
 
@@ -796,6 +826,183 @@ function runCodexHelper(tokens) {
   });
 }
 
+const CODEX_HTML_DONE = `<!doctype html><html><head><meta charset="utf-8"><title>AI Usage Dashboard</title><style>body{font-family:system-ui;background:#0e1116;color:#e8ebf0;display:grid;place-items:center;height:100vh;margin:0}div{max-width:440px;text-align:center;padding:24px}p{color:#94a0b0}</style></head><body><div><h2>Signed in to ChatGPT</h2><p>You can close this tab and return to AI Usage Dashboard.</p></div></body></html>`;
+const CODEX_HTML_FAIL = `<!doctype html><html><head><meta charset="utf-8"><title>AI Usage Dashboard</title><style>body{font-family:system-ui;background:#0e1116;color:#e8ebf0;display:grid;place-items:center;height:100vh;margin:0}div{max-width:440px;text-align:center;padding:24px}p{color:#94a0b0}</style></head><body><div><h2>Sign-in failed</h2><p>Return to AI Usage Dashboard and click Reconnect to try again.</p></div></body></html>`;
+
+function base64Url(buffer) {
+  return buffer.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function decodeJwtPayload(token) {
+  try {
+    const part = String(token || "").split(".")[1];
+    if (!part) return null;
+    const json = Buffer.from(part.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8");
+    return JSON.parse(json);
+  } catch {
+    return null;
+  }
+}
+
+function extractCodexAccountId(tokens) {
+  for (const token of [tokens?.id_token, tokens?.access_token]) {
+    const claims = decodeJwtPayload(token);
+    if (!claims) continue;
+    const accountId = claims["https://api.openai.com/auth"]?.chatgpt_account_id || claims.chatgpt_account_id;
+    if (accountId) return accountId;
+  }
+  return undefined;
+}
+
+async function exchangeCodexAuthCode(code, verifier) {
+  const { payload, error } = await runCodexHelper(null, {
+    OPENAI_AUTH_CODE: code,
+    OPENAI_CODE_VERIFIER: verifier
+  });
+  if (!payload) return { ok: false, error: `Codex auth helper failed: ${error}` };
+  if (!payload.ok || !payload.tokens?.access_token) {
+    return { ok: false, error: payload.error || "OpenAI token exchange failed" };
+  }
+  const tokens = payload.tokens;
+  return {
+    ok: true,
+    access: tokens.access_token,
+    refresh: tokens.refresh_token || "",
+    expiresInSec: Number(tokens.expires_in) || 864000,
+    accountId: extractCodexAccountId(tokens)
+  };
+}
+
+// Opens the system browser for OpenAI's OAuth login and waits for the callback
+// on localhost:1455. (OpenAI's login page is Cloudflare-protected and does not
+// complete inside an Electron window.)
+function runCodexReconnect() {
+  return new Promise((resolve) => {
+    const verifier = base64Url(crypto.randomBytes(48));
+    const challenge = base64Url(crypto.createHash("sha256").update(verifier).digest());
+    const state = base64Url(crypto.randomBytes(16));
+    const redirectUri = `http://localhost:${CODEX_OAUTH_PORT}/auth/callback`;
+    const params = new URLSearchParams({
+      response_type: "code",
+      client_id: CODEX_OAUTH_CLIENT_ID,
+      redirect_uri: redirectUri,
+      scope: "openid profile email offline_access",
+      code_challenge: challenge,
+      code_challenge_method: "S256",
+      id_token_add_organizations: "true",
+      codex_cli_simplified_flow: "true",
+      state,
+      originator: "opencode"
+    });
+    const authUrl = `https://auth.openai.com/oauth/authorize?${params.toString()}`;
+
+    let settled = false;
+    let timeout = null;
+
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      if (timeout) clearTimeout(timeout);
+      try {
+        server.close();
+      } catch {
+        /* ignore */
+      }
+      resolve(result);
+    };
+
+    const server = http.createServer((req, res) => {
+      let url;
+      try {
+        url = new URL(req.url, redirectUri);
+      } catch {
+        res.writeHead(400);
+        res.end("Bad request");
+        return;
+      }
+      if (url.pathname !== "/auth/callback") {
+        res.writeHead(404);
+        res.end("Not found");
+        return;
+      }
+      const error = url.searchParams.get("error");
+      const code = url.searchParams.get("code");
+      const gotState = url.searchParams.get("state");
+      const ok = !error && Boolean(code) && gotState === state;
+      res.writeHead(ok ? 200 : 400, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(ok ? CODEX_HTML_DONE : CODEX_HTML_FAIL);
+      if (!ok) {
+        finish({
+          ok: false,
+          error: error ? url.searchParams.get("error_description") || error : "Invalid OAuth callback state"
+        });
+        return;
+      }
+      // Let the response flush before closing the server.
+      setImmediate(() => finish({ ok: true, code, verifier }));
+    });
+
+    server.on("error", (error) => {
+      finish({
+        ok: false,
+        error:
+          error.code === "EADDRINUSE"
+            ? "Port 1455 is already in use. Close any other login attempt and try again."
+            : `OAuth callback server failed: ${error.message}`
+      });
+    });
+
+    server.listen(CODEX_OAUTH_PORT, () => {
+      shell.openExternal(authUrl).catch((error) => {
+        finish({ ok: false, error: `Could not open the browser: ${error.message}` });
+      });
+    });
+
+    timeout = setTimeout(() => finish({ ok: false, error: "Sign-in timed out after 5 minutes" }), 5 * 60 * 1000);
+  });
+}
+
+let codexReconnectPromise = null;
+
+async function reconnectCodex() {
+  if (codexReconnectPromise) return codexReconnectPromise;
+  codexReconnectPromise = (async () => {
+    try {
+      const callback = await runCodexReconnect();
+      if (!callback.ok) return callback;
+      const exchanged = await exchangeCodexAuthCode(callback.code, callback.verifier);
+      if (!exchanged.ok) return exchanged;
+      if (!exchanged.refresh) {
+        return { ok: false, error: "OpenAI did not return a refresh token; please try again." };
+      }
+      if (!safeStorage.isEncryptionAvailable()) {
+        return { ok: false, error: "System credential encryption is unavailable." };
+      }
+      const authPath = path.join(app.getPath("userData"), "codex-auth.json");
+      const nextAuth = {
+        type: "oauth",
+        access: exchanged.access,
+        refresh: exchanged.refresh,
+        expires: Date.now() + exchanged.expiresInSec * 1000,
+        accountId: exchanged.accountId
+      };
+      fs.mkdirSync(path.dirname(authPath), { recursive: true });
+      fs.writeFileSync(authPath, JSON.stringify({ openai: encryptCodexAuth(nextAuth) }, null, 2), "utf8");
+      lastCodexSnapshot = null;
+      const snapshot = await getCodexUsageSnapshot({ force: true });
+      if (!snapshot.ok) {
+        return { ok: false, error: `Signed in, but usage sync still failed: ${snapshot.error}` };
+      }
+      return { ok: true, snapshot };
+    } catch (error) {
+      return { ok: false, error: error.message || "Reconnect failed" };
+    } finally {
+      codexReconnectPromise = null;
+    }
+  })();
+  return codexReconnectPromise;
+}
+
 let lastCodexSnapshot = null;
 const SNAPSHOT_TTL_MS = 60 * 1000;
 
@@ -805,24 +1012,23 @@ async function getCodexUsageSnapshot({ force }) {
     return lastCodexSnapshot.data;
   }
 
-  const authFile = findOpenCodeAuthFile();
+  const authFile = findCodexAuthFile();
   if (!authFile) {
     return {
       ok: false,
-      error:
-        "OpenCode auth.json not found. Install/authenticate opencode (opencode auth login) or run with OPENCODE_AUTH_FILE=<path>."
+      error: "No Codex credentials found. Click Reconnect to sign in to ChatGPT."
     };
   }
 
   let auth;
   try {
-    auth = readJsonFile(authFile).openai;
+    auth = decryptCodexAuth(readJsonFile(authFile).openai);
   } catch (error) {
     return { ok: false, error: `Failed to read ${authFile}: ${error.message}` };
   }
 
   if (!auth || !auth.access) {
-    return { ok: false, error: "No OpenAI OAuth credentials found in opencode auth.json." };
+    return { ok: false, error: "No OpenAI OAuth credentials found. Click Reconnect to sign in to ChatGPT." };
   }
 
   // Token refresh also runs inside a local helper: OpenAI rejects Electron's
@@ -835,12 +1041,20 @@ async function getCodexUsageSnapshot({ force }) {
   if (payload.refreshed && payload.access) {
     try {
       const parsed = readJsonFile(authFile);
-      parsed.openai = {
-        ...parsed.openai,
+      const nextAuth = {
+        ...auth,
         access: payload.access,
-        refresh: payload.refresh || parsed.openai.refresh,
-        expires: payload.expires || parsed.openai.expires
+        refresh: payload.refresh || auth.refresh,
+        expires: payload.expires || auth.expires
       };
+      parsed.openai = parsed.openai.encrypted
+        ? encryptCodexAuth(nextAuth)
+        : {
+            ...parsed.openai,
+            access: nextAuth.access,
+            refresh: nextAuth.refresh,
+            expires: nextAuth.expires
+          };
       fs.writeFileSync(authFile, JSON.stringify(parsed, null, 2), "utf8");
     } catch (error) {
       return { ok: false, error: `Token refreshed but failed to persist: ${error.message}` };
@@ -849,7 +1063,7 @@ async function getCodexUsageSnapshot({ force }) {
 
   if (!payload.ok) {
     const hint = payload.refreshFailed
-      ? " (token refresh failed; run 'opencode auth login' to re-authenticate)"
+      ? " (token refresh failed; click Reconnect to sign in again)"
       : "";
     return {
       ok: false,
@@ -991,6 +1205,8 @@ ipcMain.handle("openai:getUsageSnapshot", async () => {
 ipcMain.handle("codex:getUsageSnapshot", async (event, payload = {}) => {
   return getCodexUsageSnapshot({ force: Boolean(payload.force) });
 });
+
+ipcMain.handle("codex:reconnect", async () => reconnectCodex());
 
 ipcMain.handle("car360:getUsageSnapshot", async (event, payload = {}) => {
   return getCar360UsageSnapshot({ force: Boolean(payload.force) });

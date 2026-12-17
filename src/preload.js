@@ -3,6 +3,7 @@ const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("usageBridge", {
   getUsageSnapshot: () => ipcRenderer.invoke("openai:getUsageSnapshot"),
   getCodexUsageSnapshot: (payload) => ipcRenderer.invoke("codex:getUsageSnapshot", payload),
+  reconnectCodex: () => ipcRenderer.invoke("codex:reconnect"),
   getCar360UsageSnapshot: (payload) => ipcRenderer.invoke("car360:getUsageSnapshot", payload),
   getDeepSeekBalance: () => ipcRenderer.invoke("deepseek:getBalance"),
   getZenBalance: () => ipcRenderer.invoke("zen:getBalance"),

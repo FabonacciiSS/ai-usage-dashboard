@@ -21,8 +21,9 @@
       </header>
 
       <section class="grid summary-grid" aria-label="Usage summary">
-        <article class="metric-card">
+        <article class="metric-card has-action">
           <span class="metric-label" id="codexPrimaryLabel">ChatGPT Codex · 5 hours</span>
+          <button id="codexReconnect" type="button" class="secondary small card-reconnect" title="Sign in to ChatGPT to refresh Codex quota">Reconnect</button>
           <strong id="codexH5Used">--</strong>
           <div class="progress"><span id="codexH5Progress"></span></div>
           <small id="codexH5Remaining">Waiting for sync</small>
@@ -44,8 +45,9 @@
           <strong id="deepseekBalance">--</strong>
           <small id="deepseekStatus">Waiting for sync</small>
         </article>
-        <article class="metric-card">
+        <article class="metric-card has-action">
           <span class="metric-label">OpenCode Zen · balance</span>
+          <button id="zenReconnect" type="button" class="secondary small card-reconnect" title="Sign in to OpenCode (Gmail account) to refresh Zen balance">Reconnect</button>
           <strong id="zenBalance">--</strong>
           <small id="zenStatus">Waiting for sync</small>
         </article>
